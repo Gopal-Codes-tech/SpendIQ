@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SpendIQ campaign co-pilot</title>
+<style>
+:root{--bg:#eef1f4;--sheet:#fff;--ink:#14213d;--mute:#5b677d;--line:#d5dbe4;--accent:#2340c8;--band:#b9c4f5;--warn:#9a4d00;color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--bg:#101726;--sheet:#18223a;--ink:#e8ecf5;--mute:#9ba7c0;--line:#2c3854;--accent:#8fa2ff;--band:#3b4a8c;--warn:#f0a75c;color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "Segoe UI",system-ui,sans-serif}
+main{display:grid;grid-template-columns:minmax(260px,340px) 1fr;gap:16px;padding:16px;max-width:1200px;margin:auto}
+h1{font:600 24px/1.2 Georgia,serif;margin:0 0 8px}
+main>section:first-child{position:sticky;top:16px;align-self:start}
+section{background:var(--sheet);border:1px solid var(--line);border-radius:6px;padding:16px;min-width:0}
+#log{height:52vh;overflow:auto;white-space:pre-wrap}
+.me{margin:10px 0;font-weight:600}.bot{margin:0 0 14px;color:var(--mute)}
+textarea{width:100%;font:inherit;padding:8px;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:4px}
+button{font:inherit;padding:7px 14px;border:1px solid var(--accent);border-radius:4px;background:var(--accent);color:var(--sheet);cursor:pointer}
+button.link{background:none;color:var(--accent);border:0;padding:0;text-decoration:underline}
+button:disabled{opacity:.5}
+.total{font:600 30px/1.2 Georgia,serif}
+.scroll{overflow-x:auto}
+table{width:100%;border-collapse:collapse;margin:12px 0}
+td,th{text-align:left;padding:8px 6px;border-bottom:1px solid var(--line);vertical-align:top}
+.range{position:relative;height:10px;width:180px;background:var(--bg)}
+.range i{position:absolute;top:0;height:10px;background:var(--band)}
+.range b{position:absolute;top:-2px;width:3px;height:14px;background:var(--accent)}
+small{color:var(--mute)}.warn{color:var(--warn)}
+@media (max-width:760px){main>section:first-child{position:static}main{grid-template-columns:1fr}#log{height:30vh}}
+</style>
+</head>
+<body>
+<main>
+<section>
+<h1>What should this campaign achieve?</h1>
+<div id="log" aria-live="polite"><p class="bot">Say it in a sentence, with your budget.</p></div>
+<textarea id="text" rows="3" aria-label="Your message">We are launching a sunscreen for college students and we have 10 lakh</textarea>
+<button id="send">Send</button>
+</section>
+<section id="plan"><p>Your plan will appear here.</p></section>
+</main>
+<script>
+const id = Math.random().toString(36).slice(2), $ = s => document.querySelector(s);
+const num = n => Math.round(n).toLocaleString("en-IN");
+const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+function say(who, text) {
+  $("#log").insertAdjacentHTML("beforeend", `<p class="${who}">${esc(text)}</p>`);
+  $("#log").scrollTop = $("#log").scrollHeight;
+}
+function draw(p) {
+  if (!p.rows.length) { $("#plan").innerHTML = "<p>No creator fits. Raise the budget or widen the goal.</p>"; return; }
+  const max = Math.log10(Math.max(...p.rows.map(r => r.pred_high)) + 1);
+  const at = v => Math.log10(v + 1) / max * 100;
+  const rows = p.rows.map(r => `<tr>
+    <td>${esc(r.creator_id)}<br><small>${esc(r.topic)}</small></td>
+    <td>₹${num(r.fee)}</td>
+    <td><div class="range"><i style="left:${at(r.pred_low)}%;width:${at(r.pred_high) - at(r.pred_low)}%"></i><b style="left:${at(r.pred_mid)}%"></b></div>
+    <small>${num(r.pred_low)} to ${num(r.pred_high)}, middle ${num(r.pred_mid)}</small></td>
+    <td class="${/check|unusual/.test(r.note) ? "warn" : ""}">${esc(r.note)}<br>
+    <button class="link" data-say="Remove ${esc(r.creator_id)}">Remove</button></td></tr>`).join("");
+  $("#plan").innerHTML = `<div class="total">₹${num(p.spend)} of ₹${num(p.budget)}</div>
+    <small>${p.rows.length} creators. Fees are simulated. Topics: ${esc(p.topics.join(", ") || "all")}</small>
+    <p><strong>Why this plan.</strong> ${esc(p.why)}</p>
+    <p><strong>What was given up.</strong> ${p.given_up.map(g => `<button class="link" data-say="Why not ${esc(g.creator_id)}?">${esc(g.creator_id)}</button> (₹${num(g.fee)}, middle ${num(g.pred_mid)} views)`).join(", ") || "Nothing else fits these topics."}</p>
+    <div class="scroll"><table><tr><th>Creator</th><th>Fee</th><th>Views in 3 days (log scale)</th><th>Agent note</th></tr>${rows}</table></div>
+    <p class="warn">What could prove this wrong: ranges held only 72% of real results (target 80%), one viral post can dominate, and in our test the most-followed creators gave more views per rupee.</p>
+    <button data-say="approve">Approve plan</button>`;
+}
+async function send(text) {
+  if (!text.trim()) return;
+  say("me", text); $("#send").disabled = true; $("#text").value = "";
+  try {
+    const r = await fetch("/api/chat", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({session: id, text})});
+    if (!r.ok) throw new Error();
+    const data = await r.json();
+    say("bot", data.reply); if (data.plan) draw(data.plan);
+  } catch { say("bot", "The server did not answer. Check that it is running, then send again."); }
+  $("#send").disabled = false;
+}
+$("#send").onclick = () => send($("#text").value);
+$("#text").onkeydown = e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(e.target.value); } };
+$("#plan").onclick = e => { if (e.target.dataset.say) send(e.target.dataset.say); };
+</script>
+</body>
+</html>
